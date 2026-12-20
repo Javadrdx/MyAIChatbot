@@ -304,12 +304,17 @@ def generate_response(chat_history):
                 f"OpenRouter API error ({response.status_code}): {detail}"
             )
 
-        for line in response.iter_lines(decode_unicode=True):
+        # OpenRouter sends UTF-8 Server-Sent Events. Decode the raw bytes
+        # explicitly because some responses omit a charset in their headers.
+        response.encoding = "utf-8"
+        for line in response.iter_lines(decode_unicode=False):
             if not line:
                 continue
 
             if isinstance(line, bytes):
-                line = line.decode("utf-8")
+                line = line.decode("utf-8", errors="replace")
+            elif not isinstance(line, str):
+                continue
 
             # OpenRouter streams Server-Sent Events (SSE).
             if not line.startswith("data:"):
