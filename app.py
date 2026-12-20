@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 import requests
 import streamlit as st
@@ -7,12 +8,12 @@ import streamlit as st
 # CONFIGURATION
 # =====================================================
 
-OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
-MODEL_NAME = "qwen3:4b"
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+MODEL_NAME = "openrouter/free"  # Automatically selects an available free model
 DB_NAME = "chat_history.db"
 
 WELCOME_MESSAGE = (
-    "Hello! 👋 I'm your local AI assistant. "
+    "Hello! 👋 I'm your AI assistant. "
     "What would you like to explore today?"
 )
 
@@ -263,6 +264,12 @@ section.main > div.block-container {
 # =====================================================
 
 def generate_response(chat_history):
+    api_key = os.getenv("OPENROUTER_API_KEY")
+    if not api_key:
+        raise RuntimeError(
+            "OPENROUTER_API_KEY is missing. Add it in your Render Environment settings."
+        )
+
     payload = {
         "model": MODEL_NAME,
         "messages": [
@@ -270,44 +277,66 @@ def generate_response(chat_history):
             *chat_history,
         ],
         "stream": True,
-        # Qwen3 supports disabling its thinking mode through this field.
-        "think": False,
-        "options": {
-            "num_predict": 192,
-            "temperature": 0.5,
-        },
+        "temperature": 0.5,
+        "max_tokens": 256,
+    }
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "X-Title": "MyAIChatbot",
     }
 
     with requests.post(
-        OLLAMA_URL,
+        OPENROUTER_URL,
+        headers=headers,
         json=payload,
         stream=True,
-        timeout=(10, 300),
+        timeout=(15, 180),
     ) as response:
-        response.raise_for_status()
+        if not response.ok:
+            try:
+                error_data = response.json()
+                detail = error_data.get("error", {}).get("message", response.text)
+            except (ValueError, AttributeError):
+                detail = response.text
+            raise RuntimeError(
+                f"OpenRouter API error ({response.status_code}): {detail}"
+            )
 
-        for line in response.iter_lines():
+        for line in response.iter_lines(decode_unicode=True):
             if not line:
                 continue
 
             if isinstance(line, bytes):
                 line = line.decode("utf-8")
 
-            data = json.loads(line)
+            # OpenRouter streams Server-Sent Events (SSE).
+            if not line.startswith("data:"):
+                continue
+
+            data_text = line[5:].strip()
+            if data_text == "[DONE]":
+                break
+
+            try:
+                data = json.loads(data_text)
+            except json.JSONDecodeError:
+                continue
 
             if data.get("error"):
-                raise RuntimeError(data["error"])
+                raise RuntimeError(data["error"].get("message", str(data["error"])))
 
-            message = data.get("message", {})
+            choices = data.get("choices", [])
+            if not choices:
+                continue
 
-            # Ollama may return a separate "thinking" field.
-            # Only the final "content" field is sent to the chat UI.
-            content = message.get("content", "")
-            if content:
+            delta = choices[0].get("delta", {})
+            content = delta.get("content", "")
+
+            # Display only final text, never reasoning metadata.
+            if isinstance(content, str) and content:
                 yield content
-
-            if data.get("done", False):
-                break
 
 
 # =====================================================
@@ -326,7 +355,7 @@ with st.sidebar:
     st.write("🧠 Permanent conversation memory")
     st.write("💬 Streaming responses")
     st.write("🎨 Dark interface")
-    st.write("🔒 Local Ollama inference")
+    st.write("☁️ OpenRouter cloud inference")
     st.write("💾 SQLite chat storage")
 
     st.markdown("---")
@@ -375,7 +404,7 @@ st.markdown(
 )
 st.markdown(
     '<div class="subtitle">'
-    'Powered by Ollama and Qwen 3 · Runs locally on your computer'
+    'Powered by OpenRouter · Cloud AI inference'
     '</div>',
     unsafe_allow_html=True,
 )
@@ -441,11 +470,11 @@ if prompt:
 
         except requests.exceptions.ConnectionError:
             response_placeholder.error(
-                "Cannot connect to Ollama. Make sure Ollama is running."
+                "Could not connect to the AI service. Please try again."
             )
         except requests.exceptions.Timeout:
             response_placeholder.error(
-                "Ollama took too long to respond. Please try again."
+                "The AI service took too long to respond. Please try again."
             )
         except requests.exceptions.RequestException as error:
             response_placeholder.error(f"Request failed: {error}")
