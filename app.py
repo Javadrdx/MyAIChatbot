@@ -350,7 +350,7 @@ def generate_response(chat_history):
 
 with st.sidebar:
     st.title("🤖 Chatbot")
-    st.caption("Your AI assistant | Created by Javad")
+    st.caption("Your AI assistant | Developed by Javad")
     st.markdown("---")
 
     st.markdown("### Model")
